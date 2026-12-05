@@ -18,7 +18,6 @@ struct TextView: NSViewRepresentable {
         textView.font = NSFont.systemFont(ofSize: 16)
         textView.textColor = .labelColor
 
-
         textView.string = text
         
         textView.textStorage?.delegate = context.coordinator // これを読んだらいけた。
@@ -32,7 +31,6 @@ struct TextView: NSViewRepresentable {
         guard let textView = nsView.documentView as? NSTextView else {
             return
         }
-        print("aa")
         
         if textView.string != text {
             textView.string = text
@@ -59,6 +57,14 @@ struct TextView: NSViewRepresentable {
             return NSTextGen(subString)
         }
         
+        // カーソル位置を
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let textView = notification.object as? NSTextView else { return }
+            let line = textView.textStorage
+            let string = textView.string
+            let range = textView.
+        }
+
     }
 }
 
@@ -127,6 +133,20 @@ func NSTextGen(_ str: String) -> NSTextParagraph {
         }
         
         return NSTextParagraph(attributedString: mutableString)
+        
+    }
+    
+    if let lists = checkListPatterns(str) {
+        let mutableString = NSMutableAttributedString(string: str, attributes: [.font: NSFont.systemFont(ofSize: 16)])
+        for list in lists{
+            mutableString.replaceCharacters(in: list.listRange, with: "・")
+            mutableString.addAttribute(
+                .foregroundColor,
+                value: NSColor.gray,
+                range: list.listRange
+            )
+        }
+        return NSTextParagraph(attributedString: mutableString)
     }
     return NSTextParagraph(attributedString: mutableString)
 }
@@ -150,10 +170,44 @@ struct Sharps {
     let sharpRange: NSRange
 }
 
+struct Lists {
+    let listRange: NSRange
+}
+
+struct Dots {
+    let dotRange: NSRange
+}
+
 enum MarkdownPattern: String, CaseIterable {
     case title = #"^(#{1,6})\s+(.*)$"#
     case sharp = #"^(#{1,6})$"#
-    case list = #"^(-)\s$"#
+    case list = #"^(-)\s+(.*)$"#
+    case checkbox = #"^(・[\s])\s+(.*)$"#
+}
+
+func checkListPatterns(_ str: String) -> [Lists]? {
+    let listPattern = MarkdownPattern.list.rawValue
+    let regex = try! NSRegularExpression(
+        pattern: listPattern,
+        options: [.anchorsMatchLines]
+    )
+    
+    let matches = regex.matches(
+        in: str,
+        range: str.fullNSRange
+    )
+    
+    let matchedlen: [Lists] = matches.compactMap { match in
+        guard let list = Range(match.range(at: 1), in: str) else {
+            return nil
+        }
+        return Lists(listRange: NSRange(list, in: str))
+    }
+    if matchedlen.isEmpty {
+        return nil
+    } else {
+        return matchedlen
+    }
 }
 
 func checkTitlePatterns(_ str: String) -> [Lines]? {
