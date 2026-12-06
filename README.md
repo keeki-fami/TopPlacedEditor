@@ -1,7 +1,7 @@
 <h1 align="center">
 TopPlacedEditor
 </h1>
-<p>
+<p align="center">
 a markdown editor that is always placed on the top layer.
 </p>
 
@@ -14,7 +14,7 @@ macOS 15.0+
 git clone https://github.com/keeki-fami/TopPlacedEditor
 cd ./TopPlacedEditor
 open TopLayerMemo.xcodeproj
-// press `command + R` to run
+# press `command + R` to run
 ```
 
 ## Roadmap
