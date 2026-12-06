@@ -2,14 +2,33 @@
 TopPlacedEditor
 </h1>
 <p>
-TopPlacedEditor is a markdown editor that is always placed on the top layer.
+a markdown editor that is always placed on the top layer.
 </p>
+
+
+## Requirement
+macOS 15.0+
+
+## Usage
+```zsh
+git clone https://github.com/keeki-fami/TopPlacedEditor
+cd ./TopPlacedEditor
+open TopLayerMemo.xcodeproj
+// press `command + R` to run
+```
 
 ## Roadmap
 - [x] always being placed on the top layer
-- [] title(# ~ ######)
-    - [x] rendering
-    - [] hiding
-- [] list( - )
-    - [] rendering
-    - [] layer
+- [x] title(# ~ ######)
+	- [x] rendering
+	- [x] hiding `#`
+- [ ] list( - )
+	- [x] rendering
+	- [ ] layer
+- [ ] font
+	- [ ] italic(\* *content* \*)
+	- [ ] bold(\*\* **content** \*\*)
+	- [ ] strikethrough(\~\~ ~~content~~ \~\~)
+- [ ] checkbox
+- [ ] CodeEditor
+- [ ] Undo/Redo
