@@ -17,10 +17,12 @@ struct TextView: NSViewRepresentable {
         textView.delegate = context.coordinator
         textView.font = NSFont.systemFont(ofSize: 16)
         textView.textColor = .labelColor
+        
+        textView.allowsUndo = true
+        
 
         textView.string = text
-        
-        textView.textStorage?.delegate = context.coordinator // これを読んだらいけた。
+
         textView.textContentStorage?.delegate = context.coordinator
         textView.textLayoutManager?.delegate = context.coordinator
 
@@ -41,8 +43,9 @@ struct TextView: NSViewRepresentable {
         return Coordinator(text: $text)
     }
     
-    class Coordinator: NSObject, NSTextViewDelegate, NSTextContentStorageDelegate, NSTextLayoutManagerDelegate, NSTextStorageDelegate {
+    class Coordinator: NSObject, NSTextViewDelegate, NSTextContentStorageDelegate, NSTextLayoutManagerDelegate {
         @Binding var text: String
+        var oldRange: NSTextRange?
         init(text: Binding<String>) {
             _text = text
         }
@@ -57,14 +60,64 @@ struct TextView: NSViewRepresentable {
             return NSTextGen(subString)
         }
         
-        // カーソル位置を
-        func textViewDidChangeSelection(_ notification: Notification) {
-            guard let textView = notification.object as? NSTextView else { return }
-            let line = textView.textStorage
-            let string = textView.string
-            let range = textView.
+        func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions, range editedRange: NSRange, changeInLength delta: Int) {
+            print("finish")
         }
-
+        
+        func textStorage(_ textStorage: NSTextStorage, willProcessEditing editedMask: NSTextStorageEditActions, range editedRange: NSRange, changeInLength delta: Int) {
+            print("start")
+        }
+        
+//        func textViewDidChangeSelection(_ notification: Notification) {
+//            print("changed")
+//            guard let textView = notification.object as? NSTextView else {
+//                return
+//            }
+//            guard let textLayoutManager = textView.textLayoutManager else {
+//                return
+//            }
+//            guard let selectionRange = textLayoutManager.textSelections.first?.textRanges.first else {
+//                return
+//            }
+//            let cursorLocation = selectionRange.location
+//            
+//            guard let layoutFragment = textLayoutManager.textLayoutFragment(for: cursorLocation) else {
+//                return
+//            }
+//
+//            let  fragmentStart = layoutFragment.rangeInElement.location
+//            let cursorOffsetInFragment = textLayoutManager.offset(from: fragmentStart, to: cursorLocation)
+//           
+//            var targetLineFragment: NSTextLineFragment?
+//            for lineFragment in layoutFragment.textLineFragments {
+//                let range = lineFragment.characterRange
+//                if cursorOffsetInFragment >= range.location && cursorOffsetInFragment <= NSMaxRange(range) {
+//                    targetLineFragment = lineFragment
+//                    // カーソルが行の境界（改行直前など）にある場合、次の行の開始位置と一致することがあるため
+//                    // 厳密に範囲内（< NSMaxRange）なら即確定し、末尾一致ならループを継続して次の行を優先します
+//                    if cursorOffsetInFragment < NSMaxRange(range) {
+//                        break
+//                    }
+//                }
+//            }
+//            
+//            guard let lineFragment = targetLineFragment else {
+//                 return
+//             }
+//
+//             // 5. 特定した行の characterRange から NSTextRange を生成
+//             let lineCharRange = lineFragment.characterRange
+//             guard let lineStart = textLayoutManager.location(fragmentStart, offsetBy: lineCharRange.location),
+//                   let lineEnd = textLayoutManager.location(lineStart, offsetBy: lineCharRange.length),
+//                   let lineTextRange = NSTextRange(location: lineStart, end: lineEnd) else {
+//                 return
+//             }
+//
+//             // 6. その行だけに色を適用
+//             textLayoutManager.setRenderingAttributes([.foregroundColor: NSColor.systemBlue], for: lineTextRange)
+//             oldRange = lineTextRange
+//            
+//        }
     }
 }
 
@@ -73,6 +126,7 @@ func NSTextGen(_ str: String) -> NSTextParagraph {
     if let titles = checkTitlePatterns(str) {
         print("title: \(titles)")
         for title in titles {
+            
             let ofSize: [CGFloat] = [26,24,22,20,18,16]
             var level: CGFloat = 16.0
             if (1...6) ~= title.level {
@@ -80,6 +134,7 @@ func NSTextGen(_ str: String) -> NSTextParagraph {
             } else {
                 level = 16
             }
+            
             mutableString.addAttribute(
                 .font,
                 value: NSFont.systemFont(
@@ -88,6 +143,7 @@ func NSTextGen(_ str: String) -> NSTextParagraph {
                 ),
                 range: title.contentRange
             )
+            
             mutableString.addAttribute(
                 .font,
                 value: NSFont.systemFont(
@@ -96,11 +152,15 @@ func NSTextGen(_ str: String) -> NSTextParagraph {
                 ),
                 range: title.sharpRange
             )
+            
             mutableString.addAttribute(
                 .foregroundColor,
-                value: NSColor.gray,
+                value: NSColor.clear,
                 range: title.sharpRange
             )
+            
+            let omissionRange = NSRange(location: title.sharpRange.location, length: title.sharpRange.length+1)
+            mutableString.replaceCharacters(in: omissionRange, with: String(repeating: "\u{200B}", count: title.level))
         }
         
         return NSTextParagraph(attributedString: mutableString)
@@ -162,6 +222,7 @@ struct Lines {
     let level: Int
     let sharpRange: NSRange
     let contentRange: NSRange
+    let allRange: NSRange
 }
 
 struct Sharps {
@@ -229,6 +290,9 @@ func checkTitlePatterns(_ str: String) -> [Lines]? {
         guard let titleRange = Range(match.range(at: 2), in: str) else {
             return nil
         }
+        guard let allRange = Range(match.range, in: str) else {
+            return nil
+        }
         let numString = String(str[sharpRange])
         var count = 0
         for i in numString {
@@ -242,7 +306,8 @@ func checkTitlePatterns(_ str: String) -> [Lines]? {
             numString: numString,
             level: count,
             sharpRange: NSRange(sharpRange, in: str),
-            contentRange: NSRange(titleRange, in: str)
+            contentRange: NSRange(titleRange, in: str),
+            allRange: NSRange(allRange, in: str)
         )
     }
     if matchedlen.isEmpty {
