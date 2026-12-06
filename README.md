@@ -2,6 +2,9 @@
 TopPlacedEditor
 </h1>
 <p align="center">
+<img src="./demo.png" width="500">
+</p>
+<p align="center">
 a markdown editor that is always placed on the top layer.
 </p>
 
