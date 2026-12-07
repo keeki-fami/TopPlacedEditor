@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 //import Playgrounds
 import Markdown
+import SwiftData
 
 struct TextView: NSViewRepresentable {
     
@@ -51,13 +52,20 @@ struct TextView: NSViewRepresentable {
         }
         
         func textContentStorage(_ textContentStorage: NSTextContentStorage, textParagraphWith range: NSRange) -> NSTextParagraph? {
-            
             guard let string = textContentStorage.textStorage?.string, let newRange = Range(range, in: string) else {
                 return nil
             }
             
             let subString = String(string[newRange])
             return NSTextGen(subString)
+        }
+        
+        func textDidChange(_ notification: Notification) {
+            guard let textView = notification.object as? NSTextView else {
+                return
+            }
+            
+            text = textView.string
         }
         
         func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions, range editedRange: NSRange, changeInLength delta: Int) {
@@ -67,57 +75,6 @@ struct TextView: NSViewRepresentable {
         func textStorage(_ textStorage: NSTextStorage, willProcessEditing editedMask: NSTextStorageEditActions, range editedRange: NSRange, changeInLength delta: Int) {
             print("start")
         }
-        
-//        func textViewDidChangeSelection(_ notification: Notification) {
-//            print("changed")
-//            guard let textView = notification.object as? NSTextView else {
-//                return
-//            }
-//            guard let textLayoutManager = textView.textLayoutManager else {
-//                return
-//            }
-//            guard let selectionRange = textLayoutManager.textSelections.first?.textRanges.first else {
-//                return
-//            }
-//            let cursorLocation = selectionRange.location
-//            
-//            guard let layoutFragment = textLayoutManager.textLayoutFragment(for: cursorLocation) else {
-//                return
-//            }
-//
-//            let  fragmentStart = layoutFragment.rangeInElement.location
-//            let cursorOffsetInFragment = textLayoutManager.offset(from: fragmentStart, to: cursorLocation)
-//           
-//            var targetLineFragment: NSTextLineFragment?
-//            for lineFragment in layoutFragment.textLineFragments {
-//                let range = lineFragment.characterRange
-//                if cursorOffsetInFragment >= range.location && cursorOffsetInFragment <= NSMaxRange(range) {
-//                    targetLineFragment = lineFragment
-//                    // カーソルが行の境界（改行直前など）にある場合、次の行の開始位置と一致することがあるため
-//                    // 厳密に範囲内（< NSMaxRange）なら即確定し、末尾一致ならループを継続して次の行を優先します
-//                    if cursorOffsetInFragment < NSMaxRange(range) {
-//                        break
-//                    }
-//                }
-//            }
-//            
-//            guard let lineFragment = targetLineFragment else {
-//                 return
-//             }
-//
-//             // 5. 特定した行の characterRange から NSTextRange を生成
-//             let lineCharRange = lineFragment.characterRange
-//             guard let lineStart = textLayoutManager.location(fragmentStart, offsetBy: lineCharRange.location),
-//                   let lineEnd = textLayoutManager.location(lineStart, offsetBy: lineCharRange.length),
-//                   let lineTextRange = NSTextRange(location: lineStart, end: lineEnd) else {
-//                 return
-//             }
-//
-//             // 6. その行だけに色を適用
-//             textLayoutManager.setRenderingAttributes([.foregroundColor: NSColor.systemBlue], for: lineTextRange)
-//             oldRange = lineTextRange
-//            
-//        }
     }
 }
 
@@ -231,6 +188,10 @@ struct Sharps {
     let sharpRange: NSRange
 }
 
+struct Highlights {
+    let highlightRange: NSRange
+}
+
 struct Lists {
     let listRange: NSRange
 }
@@ -244,6 +205,7 @@ enum MarkdownPattern: String, CaseIterable {
     case sharp = #"^(#{1,6})$"#
     case list = #"^(-)\s+(.*)$"#
     case checkbox = #"^(・[\s])\s+(.*)$"#
+    case highlight = #"(*{2})+(.*)+(*{2})"#
 }
 
 func checkListPatterns(_ str: String) -> [Lists]? {
@@ -270,6 +232,16 @@ func checkListPatterns(_ str: String) -> [Lists]? {
         return matchedlen
     }
 }
+
+//func checkHighlightPatterns(_ str: String) -> [Highlights] {
+//    let highlightPattern = MarkdownPattern.highlight.rawValue
+//    let regex = try! NSRegularExpression(
+//        pattern: highlightPattern,
+//        options: [.anchorsMatchLines]
+//    )
+//    
+//    
+//}
 
 func checkTitlePatterns(_ str: String) -> [Lines]? {
     let titlePattern = MarkdownPattern.title.rawValue
@@ -364,13 +336,58 @@ struct ContentView: View {
     @State private var window: NSWindow?
     @State var text = ""
     @State private var parsedText = Document(parsing: "")
+    @State private var id = UUID()
+    @Environment(\.modelContext) var modelContext
+    @Environment(\.scenePhase) var scenePhase
+    @State private var textData: TextModel?
+    @Query var data: [TextModel]
     
     var body: some View {
+        NavigationSplitView {
+            List {
+                ForEach(data) { f in
+                    SwiftUI.Text("\(f.id)")
+                    SwiftUI.Text("\(f.text)")
+                }
+            }
+        } detail: {
         TextView(text: $text)
+                .onChange(of: text) {
+                    print("text: \(text)")
+                }
+            .onDisappear {
+                // ウインドウが閉じた時の処理
+                print("text: \(text)")
+                let model = TextModel(id: UUID(), text: text)
+                if let textdata = textData {
+                    modelContext.delete(textdata)
+                }
+                modelContext.insert(model)
+            }
+            .onAppear() {
+                print(data)
+                if let singleData = data.first {
+                    print("data: \(singleData.text)")
+                    textData = singleData
+                    text = singleData.text
+                } else {
+                    text = ""
+                }
+            }
+        }
+        .padding([.leading], 7)
     }
+    
 }
 
 
-
-
+@Model
+class TextModel {
+    var text: String
+    var id: UUID
+    init(id: UUID, text: String) {
+        self.text = text
+        self.id = id
+    }
+}
 

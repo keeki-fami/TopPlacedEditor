@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 
 @main struct MyApp: App {
     @State var isCompact = false
@@ -6,6 +7,7 @@ import SwiftUI
         WindowGroup {
             ContentView()
         }
+        .modelContainer(for: TextModel.self)
         .windowResizability(.contentSize)
         .windowLevel(.floating)
     }
