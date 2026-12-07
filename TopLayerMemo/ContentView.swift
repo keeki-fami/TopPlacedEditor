@@ -17,9 +17,11 @@ struct TextView: NSViewRepresentable {
         
         textView.delegate = context.coordinator
         textView.font = NSFont.systemFont(ofSize: 16)
-        textView.textColor = .labelColor
+        textView.textColor = .textColor
+        textView.backgroundColor = .textBackgroundColor
         
         textView.allowsUndo = true
+        textView.usesAdaptiveColorMappingForDarkAppearance = true
         
 
         textView.string = text
