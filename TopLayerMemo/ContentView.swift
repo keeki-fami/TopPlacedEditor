@@ -120,6 +120,11 @@ func NSTextGen(_ str: String) -> NSTextParagraph {
             
             let omissionRange = NSRange(location: title.sharpRange.location, length: title.sharpRange.length+1)
             mutableString.replaceCharacters(in: omissionRange, with: String(repeating: "\u{200B}", count: title.level))
+            
+            if let patterns = checkHighlightPatterns(str) {
+                print("will called")
+                addHighlightPatterns(attributedString: mutableString, patterns: patterns)
+            }
         }
         
         return NSTextParagraph(attributedString: mutableString)
@@ -149,6 +154,7 @@ func NSTextGen(_ str: String) -> NSTextParagraph {
                 value: NSColor.gray,
                 range: sharp.sharpRange
             )
+            
         }
         
         return NSTextParagraph(attributedString: mutableString)
@@ -165,9 +171,31 @@ func NSTextGen(_ str: String) -> NSTextParagraph {
                 range: list.listRange
             )
         }
+        if let patterns = checkHighlightPatterns(str) {
+            addHighlightPatterns(attributedString: mutableString, patterns: patterns)
+        }
         return NSTextParagraph(attributedString: mutableString)
     }
+    
+    if let patterns = checkHighlightPatterns(str) {
+        print("will called")
+        addHighlightPatterns(attributedString: mutableString, patterns: patterns)
+    }
+    
     return NSTextParagraph(attributedString: mutableString)
+}
+
+func addHighlightPatterns(attributedString: NSMutableAttributedString, patterns: [Highlights]) {
+    for pattern in patterns {
+        attributedString.addAttribute(
+            .font,
+            value: NSFont.boldSystemFont(ofSize: 16),
+            range: pattern.contentRange
+        )
+        attributedString.replaceCharacters(in: pattern.leftRange, with: String(repeating: "\u{200B}", count: 2))
+        attributedString.replaceCharacters(in: pattern.rightRange, with: String(repeating: "\u{200B}", count: 2))
+    }
+    print("addHigilightPatterns is called")
 }
 
 extension NSString {
@@ -191,7 +219,9 @@ struct Sharps {
 }
 
 struct Highlights {
-    let highlightRange: NSRange
+    let contentRange: NSRange
+    let leftRange: NSRange
+    let rightRange: NSRange
 }
 
 struct Lists {
@@ -206,8 +236,8 @@ enum MarkdownPattern: String, CaseIterable {
     case title = #"^(#{1,6})\s+(.*)$"#
     case sharp = #"^(#{1,6})$"#
     case list = #"^(-)\s+(.*)$"#
-    case checkbox = #"^(・[\s])\s+(.*)$"#
-    case highlight = #"(*{2})+(.*)+(*{2})"#
+    case highlight = #"(\*{2})(.+?)(\*{2})"#
+    //    case checkbox = #"^(・[\s])\s+(.*)$"#
 }
 
 func checkListPatterns(_ str: String) -> [Lists]? {
@@ -235,15 +265,42 @@ func checkListPatterns(_ str: String) -> [Lists]? {
     }
 }
 
-//func checkHighlightPatterns(_ str: String) -> [Highlights] {
-//    let highlightPattern = MarkdownPattern.highlight.rawValue
-//    let regex = try! NSRegularExpression(
-//        pattern: highlightPattern,
-//        options: [.anchorsMatchLines]
-//    )
-//    
-//    
-//}
+func checkHighlightPatterns(_ str: String) -> [Highlights]? {
+    let highlightPattern = MarkdownPattern.highlight.rawValue
+    let regex = try! NSRegularExpression(
+        pattern: highlightPattern,
+        options: [.anchorsMatchLines]
+    )
+    
+    let matches = regex.matches(
+        in: str,
+        range: str.fullNSRange
+    )
+    
+    let matchedHighlight: [Highlights] = matches.compactMap { match in
+        guard let contentRange = Range(match.range(at: 2), in: str),
+              let leftRange = Range(match.range(at: 1), in: str),
+              let rightRange = Range(match.range(at: 3), in: str) else {
+            return nil
+        }
+        
+        let contentStr = String(str[contentRange])
+        let leftStr = String(str[leftRange])
+        let rightStr = String(str[rightRange])
+        
+        return Highlights(
+            contentRange: NSRange(contentRange, in: str),
+            leftRange: NSRange(leftRange, in: str),
+            rightRange: NSRange(rightRange, in: str)
+        )
+    }
+    
+    if matchedHighlight.isEmpty {
+        return nil
+    } else {
+        return matchedHighlight
+    }
+}
 
 func checkTitlePatterns(_ str: String) -> [Lines]? {
     let titlePattern = MarkdownPattern.title.rawValue
