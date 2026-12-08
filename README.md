@@ -30,7 +30,7 @@ open TopLayerMemo.xcodeproj
 	- [ ] layer
 - [ ] font
 	- [ ] italic(\* *content* \*)
-	- [ ] bold(\*\* **content** \*\*)
+	- [x] bold(\*\* **content** \*\*)
 	- [ ] strikethrough(\~\~ ~~content~~ \~\~)
 - [ ] checkbox
 - [ ] CodeEditor
