@@ -25,13 +25,13 @@ open TopLayerMemo.xcodeproj
 - [x] title(# ~ ######)
 	- [x] rendering
 	- [x] hiding `#`
-- [ ] list( - )
+- [x] list( - )
 	- [x] rendering
-	- [ ] layer
+	- [x] layer
 - [ ] font
 	- [ ] italic(\* *content* \*)
 	- [x] bold(\*\* **content** \*\*)
-	- [ ] strikethrough(\~\~ ~~content~~ \~\~)
+	- [x] strikethrough(\~\~ ~~content~~ \~\~)
 - [ ] checkbox
 - [ ] CodeEditor
 - [ ] Undo/Redo
