@@ -62,20 +62,281 @@ struct TextView: NSViewRepresentable {
             }
 
             let subString = String(string[paragraphRange])
-            return NSTextGen(subString)
+            let listDepth = effectiveListDepth(in: string as NSString, paragraphRange: range)
+            return NSTextGen(subString, listDepth: listDepth)
         }
-        
+
         func textDidChange(_ notification: Notification) {
             guard let textView = notification.object as? NSTextView else {
                 return
             }
-            
+
             text = textView.string
+            refreshFollowingListLines(in: textView)
+        }
+
+        func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            guard !textView.hasMarkedText() else {
+                return false
+            }
+            switch commandSelector {
+            case #selector(NSResponder.insertNewline(_:)):
+                return handleListNewline(in: textView)
+            case #selector(NSResponder.insertTab(_:)):
+                return changeListDepth(in: textView, by: 1)
+            case #selector(NSResponder.insertBacktab(_:)):
+                return changeListDepth(in: textView, by: -1)
+            default:
+                return false
+            }
+        }
+
+        /// 編集行より下に続くリスト行の深さ判定が変わりうるため、それらの行の NSTextParagraph を再生成させる
+        private func refreshFollowingListLines(in textView: NSTextView) {
+            guard
+                let storage = textView.textStorage,
+                let contentStorage = textView.textContentStorage
+            else {
+                return
+            }
+            let nsString = storage.string as NSString
+            let location = min(textView.selectedRange().location, nsString.length)
+            let currentRange = nsString.paragraphRange(for: NSRange(location: location, length: 0))
+
+            var end = NSMaxRange(currentRange)
+            while end < nsString.length {
+                let nextRange = nsString.paragraphRange(for: NSRange(location: end, length: 0))
+                guard rawListDepth(of: nsString.substring(with: nextRange)) != nil else {
+                    break
+                }
+                end = NSMaxRange(nextRange)
+            }
+
+            let refreshRange = NSRange(location: currentRange.location, length: end - currentRange.location)
+            guard refreshRange.length > 0 else {
+                return
+            }
+            contentStorage.performEditingTransaction {
+                storage.edited(.editedAttributes, range: refreshRange, changeInLength: 0)
+            }
+        }
+
+        /// リスト行での改行: 同じ深さのリストを次行に自動挿入する。空のリスト行ではリストを終了する。
+        private func handleListNewline(in textView: NSTextView) -> Bool {
+            let nsString = textView.string as NSString
+            let selection = textView.selectedRange()
+            let line = lineInfo(in: nsString, at: selection.location)
+
+            guard
+                selection.location <= line.contentEnd,
+                let depth = effectiveListDepth(in: nsString, paragraphRange: line.range)
+            else {
+                return false
+            }
+
+            // "\t" * depth + "-" + 空白 の後ろにカーソルがない場合は通常の改行
+            let markerEnd = line.range.location + depth + 2
+            guard selection.location >= markerEnd else {
+                return false
+            }
+
+            let contentRange = NSRange(location: markerEnd, length: line.contentEnd - markerEnd)
+            let content = nsString.substring(with: contentRange)
+
+            if selection.length == 0 && content.trimmingCharacters(in: .whitespaces).isEmpty {
+                // 空のリスト行: 許可される範囲内であれば深さを一つ下げる
+                var previousDepth: Int? = nil
+                if line.range.location > 0 {
+                    let previousRange = nsString.paragraphRange(for: NSRange(location: line.range.location - 1, length: 0))
+                    previousDepth = effectiveListDepth(in: nsString, paragraphRange: previousRange)
+                }
+                if depth > 0, isAllowedListDepth(depth - 1, previous: previousDepth) {
+                    // 次の行がリストの場合、深さを下げた後も次の行の深さが許可される必要がある
+                    let nextStart = NSMaxRange(line.range)
+                    if nextStart < nsString.length {
+                        let nextRange = nsString.paragraphRange(for: NSRange(location: nextStart, length: 0))
+                        if let nextDepth = effectiveListDepth(in: nsString, paragraphRange: nextRange),
+                           !isAllowedListDepth(nextDepth, previous: depth - 1) {
+                            NSSound.beep()
+                            return true
+                        }
+                    }
+                    replaceText(
+                        in: textView,
+                        range: NSRange(location: line.range.location, length: 1),
+                        with: "",
+                        selection: NSRange(location: selection.location - 1, length: 0)
+                    )
+                    return true
+                }
+
+                // これ以上深さを下げられない（深さ0、または前行の深さ-1）場合: マーカーを削除してリストを終了する
+                let lineContentRange = NSRange(location: line.range.location, length: line.contentEnd - line.range.location)
+                replaceText(
+                    in: textView,
+                    range: lineContentRange,
+                    with: "",
+                    selection: NSRange(location: line.range.location, length: 0)
+                )
+                return true
+            }
+
+            let insertion = "\n" + String(repeating: "\t", count: depth) + "- "
+            replaceText(
+                in: textView,
+                range: selection,
+                with: insertion,
+                selection: NSRange(location: selection.location + (insertion as NSString).length, length: 0)
+            )
+            return true
+        }
+
+        /// Tab / Shift+Tab でリストの深さを変更する。許可されない深さになる場合は何もしない。
+        private func changeListDepth(in textView: NSTextView, by delta: Int) -> Bool {
+            let nsString = textView.string as NSString
+            let selection = textView.selectedRange()
+            let line = lineInfo(in: nsString, at: selection.location)
+
+            guard
+                selection.location <= line.contentEnd,
+                let depth = effectiveListDepth(in: nsString, paragraphRange: line.range)
+            else {
+                // リスト行でなければ通常の Tab 動作
+                return false
+            }
+
+            let newDepth = depth + delta
+
+            var previousDepth: Int? = nil
+            if line.range.location > 0 {
+                let previousRange = nsString.paragraphRange(for: NSRange(location: line.range.location - 1, length: 0))
+                previousDepth = effectiveListDepth(in: nsString, paragraphRange: previousRange)
+            }
+            guard newDepth >= 0, isAllowedListDepth(newDepth, previous: previousDepth) else {
+                NSSound.beep()
+                return true
+            }
+
+            // 次の行がリストの場合、変更後も次の行の深さが許可される必要がある
+            let nextStart = NSMaxRange(line.range)
+            if nextStart < nsString.length {
+                let nextRange = nsString.paragraphRange(for: NSRange(location: nextStart, length: 0))
+                if let nextDepth = effectiveListDepth(in: nsString, paragraphRange: nextRange),
+                   !isAllowedListDepth(nextDepth, previous: newDepth) {
+                    NSSound.beep()
+                    return true
+                }
+            }
+
+            if delta > 0 {
+                replaceText(
+                    in: textView,
+                    range: NSRange(location: line.range.location, length: 0),
+                    with: "\t",
+                    selection: NSRange(location: selection.location + 1, length: selection.length)
+                )
+            } else {
+                replaceText(
+                    in: textView,
+                    range: NSRange(location: line.range.location, length: 1),
+                    with: "",
+                    selection: NSRange(location: max(selection.location - 1, line.range.location), length: selection.length)
+                )
+            }
+            return true
+        }
+
+        private func lineInfo(in nsString: NSString, at location: Int) -> (range: NSRange, contentEnd: Int) {
+            let range = nsString.paragraphRange(for: NSRange(location: min(location, nsString.length), length: 0))
+            var contentEnd = NSMaxRange(range)
+            while contentEnd > range.location {
+                let character = nsString.character(at: contentEnd - 1)
+                guard character == 0x0A || character == 0x0D else {
+                    break
+                }
+                contentEnd -= 1
+            }
+            return (range, contentEnd)
+        }
+
+        /// TextStorage を Undo 可能な形で書き換える
+        private func replaceText(in textView: NSTextView, range: NSRange, with string: String, selection: NSRange) {
+            guard textView.shouldChangeText(in: range, replacementString: string) else {
+                return
+            }
+            textView.textStorage?.replaceCharacters(in: range, with: string)
+            textView.didChangeText()
+            textView.setSelectedRange(selection)
         }
     }
 }
 
-func NSTextGen(_ str: String) -> NSTextParagraph {
+// MARK: - List depth
+
+/// 行がリスト（先頭タブ* + "-" + 空白）であれば、その深さ（先頭タブの数）を返す
+func rawListDepth(of line: String) -> Int? {
+    var depth = 0
+    var index = line.startIndex
+    while index < line.endIndex, line[index] == "\t" {
+        depth += 1
+        index = line.index(after: index)
+    }
+    guard index < line.endIndex, line[index] == "-" else {
+        return nil
+    }
+    index = line.index(after: index)
+    guard index < line.endIndex, line[index] == " " || line[index] == "\t" else {
+        return nil
+    }
+    return depth
+}
+
+/// 前行の深さ previous に対して depth が許可されるか（CLAUDE.md「許可する深さについて」）
+/// previous が nil（前行がリストでない）の場合は深さ0のみ許可する
+func isAllowedListDepth(_ depth: Int, previous: Int?) -> Bool {
+    guard let previous else {
+        return depth == 0
+    }
+    let lower = previous > 0 ? previous - 1 : previous
+    return (lower...(previous + 1)).contains(depth)
+}
+
+/// 連続する行それぞれについて、リストとして描画する深さを返す（許可されない行は nil = 通常テキスト）
+func effectiveListDepths(of lines: [String]) -> [Int?] {
+    var previous: Int? = nil
+    return lines.map { line in
+        guard let depth = rawListDepth(of: line), isAllowedListDepth(depth, previous: previous) else {
+            previous = nil
+            return nil
+        }
+        previous = depth
+        return depth
+    }
+}
+
+/// paragraphRange の行について、上に続くリスト行を遡って深さの妥当性を判定する
+func effectiveListDepth(in string: NSString, paragraphRange: NSRange) -> Int? {
+    let line = string.substring(with: paragraphRange)
+    guard rawListDepth(of: line) != nil else {
+        return nil
+    }
+
+    var lines = [line]
+    var location = paragraphRange.location
+    while location > 0 {
+        let previousRange = string.paragraphRange(for: NSRange(location: location - 1, length: 0))
+        let previousLine = string.substring(with: previousRange)
+        guard rawListDepth(of: previousLine) != nil else {
+            break
+        }
+        lines.insert(previousLine, at: 0)
+        location = previousRange.location
+    }
+
+    return effectiveListDepths(of: lines).last ?? nil
+}
+
+func NSTextGen(_ str: String, listDepth: Int? = nil) -> NSTextParagraph {
     let mutableString = NSMutableAttributedString(string: str, attributes: [.font: NSFont.systemFont(ofSize: 16)])
     if let titles = checkTitlePatterns(str) {
         print("title: \(titles)")
@@ -166,27 +427,8 @@ func NSTextGen(_ str: String) -> NSTextParagraph {
         
     }
     
-//    if let lists = checkListPatterns(str) {
-//        let mutableString = NSMutableAttributedString(string: str, attributes: [.font: NSFont.systemFont(ofSize: 16)])
-//        for list in lists{
-//            mutableString.replaceCharacters(in: list.listRange, with: "・")
-//            mutableString.addAttribute(
-//                .foregroundColor,
-//                value: NSColor.gray,
-//                range: list.listRange
-//            )
-//        }
-//        
-//        if let patterns = checkHighlightPatterns(str) {
-//            addAccentPatterns(attributedString: mutableString, patterns: patterns, type: .highlight)
-//        }
-//        if let patterns = checkItalicPatterns(str) {
-//            addAccentPatterns(attributedString: mutableString, patterns: patterns, type: .italic)
-//        }
-//        return NSTextParagraph(attributedString: mutableString)
-//    }
-    
-    if let lists = checkListsPatterns(str) {
+    // 深さが許可されていないリスト行は listDepth が nil となり、通常テキストとして描画する
+    if listDepth != nil, let lists = checkListsPatterns(str) {
 
         let mutableString = NSMutableAttributedString(
             string: str,
@@ -340,9 +582,6 @@ struct Accent {
     let rightRange: NSRange
 }
 
-//struct Lists {
-//    let listRange: NSRange
-//}
 struct Lists {
     let listRange: NSRange
     let level: Int
@@ -360,53 +599,11 @@ enum MarkdownPattern: String, CaseIterable {
     case highlight = #"(\*{2})([^*]+?)(\*{2})"#
     case italic = #"(\_{1})([^*]+?)(\_{1})"#
     case strikethrough = #"~~([^~\n]+?)~~"#
-    
-    enum list {
-        static func lists(level: Int) -> String {
-            let indentation = String(repeating: "\t", count: level)
-            return #"^(\#(indentation))(-)\s+(.*)$"#
-        }
-    }
-    
-//    func lists(level: Int) -> String {
-//        if level == 0 {
-//            return #"^(-)\s+(.*)$"#
-//        } else if level == 1 {
-//            return #"^\t(-)\s+(.*)$"#
-//        } else if level == 2 {
-//            return #"^\t\t(-)\s+(.*)$"#
-//        } else {
-//            return #"^\t\t(-)\s+(.*)$"#
-//        }
-//    }
+    case list = #"^(\t*)(-)[ \t]+(.*)$"#
+
     // case checkbox = #"^(・[\s])\s+(.*)$"#
     // case strikethrough = /*主な取り消し線スタイル（NSUnderlineStyle）*/
 }
-
-//func checkListPatterns(_ str: String) -> [Lists]? {
-//    let listPattern = MarkdownPattern.list.rawValue
-//    let regex = try! NSRegularExpression(
-//        pattern: listPattern,
-//        options: [.anchorsMatchLines]
-//    )
-//    
-//    let matches = regex.matches(
-//        in: str,
-//        range: str.fullNSRange
-//    )
-//    
-//    let matchedlen: [Lists] = matches.compactMap { match in
-//        guard let list = Range(match.range(at: 1), in: str) else {
-//            return nil
-//        }
-//        return Lists(listRange: NSRange(list, in: str))
-//    }
-//    if matchedlen.isEmpty {
-//        return nil
-//    } else {
-//        return matchedlen
-//    }
-//}
 
 func checkItalicPatterns(_ str: String) -> [Accent]? {
     let highlightPattern = MarkdownPattern.italic.rawValue
@@ -474,52 +671,11 @@ func checkHighlightPatterns(_ str: String) -> [Accent]? {
     }
 }
 
-//func checkListsPatterns(_ str: String) -> [Lists]? {
-//    let strlist: [String] = str.split(separator: "\n").map{String($0)}
-//    var depth = [0, 1]
-//    var returnedLists: [Lists] = []
-//    var flag: Int?
-//    
-//    for strData in strlist {
-//        outloop: for d in depth {
-//            let listPattern = MarkdownPattern.list.lists(level: d)
-//            let regex = try! NSRegularExpression(
-//                pattern: listPattern,
-//                options: [.anchorsMatchLines]
-//            )
-//            let matches = regex.matches(
-//                in: strData,
-//                range: str.fullNSRange
-//            )
-//            for match in matches {
-//                if let range = Range(match.range(at: 1), in: str) {
-//                    flag = d
-//                    returnedLists.append(Lists(listRange: NSRange(range, in: str)))
-//                    break outloop
-//                }
-//            }
-//        }
-//        
-//        if let d = flag {
-//            if d == 0 {
-//                depth = [0, 1]
-//            } else {
-//                depth = [d-1, d, d+1]
-//            }
-//            flag = nil
-//        } else {
-//            depth = [0]
-//            flag = nil
-//        }
-//    }
-//}
-
 func checkListsPatterns(_ str: String) -> [Lists]? {
 
-    let pattern = #"^([ \t]*)(-)[ \t]+(.*)$"#
-
+    // 深さはタブ文字の数で表す（rawListDepth と同じ規則）
     let regex = try! NSRegularExpression(
-        pattern: pattern,
+        pattern: MarkdownPattern.list.rawValue,
         options: [.anchorsMatchLines]
     )
 
@@ -532,21 +688,7 @@ func checkListsPatterns(_ str: String) -> [Lists]? {
 
     let results: [Lists] = matches.compactMap { match -> Lists? in
 
-        guard
-            let indentationSwiftRange = Range(
-                match.range(at: 1),
-                in: str
-            )
-        else {
-            return nil
-        }
-
-        let indentation = String(str[indentationSwiftRange])
-
-        let indentationColumns = indentation.reduce(into: 0) { columns, character in
-            columns += character == "\t" ? 4 : 1
-        }
-        let level = indentationColumns / 4
+        let level = match.range(at: 1).length
 
         let listRange = match.range(at: 2)
         let indentationRange = match.range(at: 1)
